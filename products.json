@@ -37,10 +37,10 @@
       "page": "colver.html"
     },
     {
-      "id": "etazhi",
-      "name": "Ипотечный сервис Этажи",
+      "id": "mortgage",
+      "name": "Ипотечный сервис",
       "summary": "Ипотечный брокеридж и сопровождение клиента до сделки",
-      "page": "etazhi.html"
+      "page": "mortgage.html"
     }
   ]
 }
