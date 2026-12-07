@@ -380,7 +380,7 @@ fetch(LEAD_ENDPOINT,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/
 (function(){var box=document.querySelector('.services-list');if(!box||!window.fetch)return;
 fetch('products.json').then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){
 var esc=function(t){var e=document.createElement('div');e.textContent=t;return e.innerHTML};
-box.innerHTML=d.products.map(function(p,i){return '<a class="service-row" href="#'+esc(p.id)+'"><span class="service-name">'+esc(p.name)+'</span><span class="service-summary">'+esc(p.summary)+'</span><span class="service-arrow">→</span></a>'}).join('\n');
+box.innerHTML=d.products.map(function(p,i){var target=document.getElementById(p.id)?'#'+p.id:(p.page||('#'+p.id));return '<a class="service-row" href="'+esc(target)+'"><span class="service-name">'+esc(p.name)+'</span><span class="service-summary">'+esc(p.summary)+'</span><span class="service-arrow">→</span></a>'}).join('\n');
 }).catch(function(){})})();</script><script>(function(){var box=document.querySelector('.services-list');if(!box)return;box.addEventListener('click',function(e){var r=e.target.closest('.service-row');if(!r)return;box.querySelectorAll('.service-row').forEach(function(x){x.classList.remove('selected')});r.classList.add('selected')})})();</script><script id="pages-js">(function(){
 if(!window.matchMedia('(min-width:900px) and (hover:hover)').matches)return;
 var sel=['.hero','#services','#how','#registration','#accreditives','#safe','#esmart','#colver','#requirements','.cta-section'];
