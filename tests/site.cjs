@@ -1,5 +1,5 @@
 // Запуск: node tests/site.cjs (Playwright и Chromium или Chrome).
-// Локальные страницы и имитация ответов Apps Script и CRM. Реальных сетевых запросов нет.
+// Локальные страницы и имитация ответов CRM. Реальных сетевых запросов нет.
 const assert = require('node:assert/strict');
 const {existsSync} = require('node:fs');
 const path = require('node:path');
@@ -13,8 +13,7 @@ async function check(browser, mobile) {
   const viewport = mobile ? {width: 320, height: 640} : {width: 1280, height: 720};
   const context = await browser.newContext({viewport, isMobile: mobile, hasTouch: mobile,
     reducedMotion: 'reduce', serviceWorkers: 'block'});
-  const posted = [], errors = [], crmLeads = [], checks = [];
-  let answer = {json: {ok: true}};
+  const unexpected = [], errors = [], crmLeads = [], checks = [];
   let state = {json: {active: false}}, crmAnswer = {json: {ok: true}};
   let catalogAvailable = true;
   await context.route('**/*', route => {
@@ -31,12 +30,10 @@ async function check(browser, mobile) {
       }
       return route.abort();
     }
-    if (req.method() === 'POST' && url.hostname === 'script.google.com') {
-      posted.push(JSON.parse(req.postData()));
-      if (answer === 'offline') return route.abort();
-      return route.fulfill({headers: {'Access-Control-Allow-Origin': '*'}, ...answer});
+    if (req.method() !== 'GET' || (!url.href.startsWith(base) && ['fetch','xhr','ping'].includes(req.resourceType()))) {
+      unexpected.push([req.method(), url.origin]);
+      return route.abort();
     }
-    if (req.method() !== 'GET') return route.abort();
     if (url.href.startsWith(base)) {
       const file = url.pathname === '/' ? 'index.html' : path.basename(url.pathname);
       if (file === 'products.json' && !catalogAvailable) return route.fulfill({status: 503});
@@ -60,12 +57,14 @@ async function check(browser, mobile) {
   const field = name => dialog.locator(`[name="${name}"]`);
   const submit = dialog.locator('button[type=submit]');
   const note = dialog.locator('#lead-note');
-  const send = async () => {
-    const before = posted.length;
+  const send = async (posts = 1) => {
+    const before = crmLeads.length, checked = checks.length;
     await submit.click();
     await page.waitForFunction(() => !document.querySelector('#lead-form button').disabled);
-    assert.equal(posted.length, before + 1);
-    assert.deepEqual(Object.keys(posted.at(-1)).sort(), ['company','email','name','page','phone','position','staff']);
+    assert.equal(checks.length, checked + 1);
+    assert.equal(crmLeads.length, before + posts);
+    assert.deepEqual(unexpected, [], 'Единственный получатель заявки — CRM');
+    if (posts) assert.deepEqual(Object.keys(crmLeads.at(-1)).sort(), ['company','email','name','page','phone','position','staff']);
   };
 
   await open('');
@@ -90,10 +89,14 @@ async function check(browser, mobile) {
   await field('name').fill('Тест');
   await field('phone').fill('+7 (000) 000-00-00');
   await field('consent').check();
-  await send();
-  assert.equal(posted[0].page, '/mortgage.html');
+  await send(0);
   assert.deepEqual(checks, [null]);
-  assert.equal(crmLeads.length, 0, 'При выключенном приёме в CRM не уходят контакты');
+  assert.match(await note.innerText(), /приостановлен.*не отправлены/i);
+  assert.equal(await field('phone').inputValue(), '+7 (000) 000-00-00');
+  state = {json: {active: true}};
+  await send();
+  assert.deepEqual(crmLeads[0], {name:'Тест', phone:'+7 (000) 000-00-00', email:'', company:'', position:'', staff:'', page:'/mortgage.html'});
+  assert.match(await note.innerText(), /Заявка отправлена/);
   await page.keyboard.press('Escape');
   await page.locator('#mortgage .button').click();
   await page.waitForURL(base + 'mortgage.html');
@@ -118,33 +121,29 @@ async function check(browser, mobile) {
   }
   await field('consent').uncheck();
   await submit.click();
-  assert.equal(posted.length, 1, 'Невалидная заявка не должна уходить');
-  assert.equal(checks.length, 1);
+  assert.equal(crmLeads.length, 1, 'Невалидная заявка не должна уходить');
+  assert.equal(checks.length, 2);
   await field('consent').check();
-  // Playwright автоматически разрешает CORS, если заголовок не указан.
-  for (answer of [{status: 500, json: {ok: true}}, {json: {ok: false}}, {body: '<html>Вход</html>'},
-    {headers: {'Access-Control-Allow-Origin': 'https://other.invalid'}, json: {ok: true}}, 'offline']) {
-    await send();
-    assert.match(await note.innerText(), /не подтвердил|не удалось подтвердить/i, JSON.stringify(answer));
+  for (state of [{status: 503, json: {active: true}}, {json: {active: 'true'}}, {body: '<html>Вход</html>'}, 'offline']) {
+    await send(0);
+    assert.match(await note.innerText(), /Данные не отправлены/i);
     assert.equal(await field('name').inputValue(), 'Тест');
   }
-  assert.equal(crmLeads.length, 0);
   state = {json: {active: true}};
-  crmAnswer = {status: 503, json: {ok: true}};
-  await send();
-  assert.match(await note.innerText(), /не удалось подтвердить/i);
-  assert.equal(await field('name').inputValue(), 'Тест');
+  for (crmAnswer of [{status: 503, json: {ok: true}}, {status: 403, json: {ok: false}}, {json: {ok: false}},
+    {json: {success: true}}, {body: 'OK'}, {body: '<html>Вход</html>'},
+    {headers: {'Access-Control-Allow-Origin': 'https://other.invalid'}, json: {ok: true}}, 'offline']) {
+    await send();
+    assert.match(await note.innerText(), /не удалось подтвердить/i, JSON.stringify(crmAnswer));
+    assert.equal(await field('name').inputValue(), 'Тест');
+    assert.ok(await field('consent').isChecked());
+  }
   crmAnswer = {json: {ok: true}};
-  await send();
-  assert.match(await note.innerText(), /Заявка отправлена/, 'CRM приняла заявку при недоступности Google');
-  assert.deepEqual(crmLeads, posted.slice(-2));
-  await field('name').fill('Тест');
-  await field('phone').fill('80000000000');
-  await field('consent').check();
-  state = 'offline';
-  answer = {json: {ok: true}};
-  await send();
-  assert.equal(crmLeads.length, 2);
+  const prior = crmLeads.length, checked = checks.length;
+  await dialog.locator('form').evaluate(form => { form.requestSubmit(); form.requestSubmit(); });
+  await page.waitForFunction(() => !document.querySelector('#lead-form button').disabled);
+  assert.equal(checks.length, checked + 1);
+  assert.equal(crmLeads.length, prior + 1, 'Повторное нажатие не создаёт вторую заявку');
   assert.match(await note.innerText(), /Заявка отправлена/);
   assert.equal(await field('phone').inputValue(), '');
   await page.keyboard.press('Escape');
@@ -152,9 +151,7 @@ async function check(browser, mobile) {
   assert.equal(await note.textContent(), '');
   await dialog.locator('[data-close]').click();
 
-  state = {json: {active: true}};
   for (const [i, product] of products.entries()) {
-    crmAnswer = i === 0 ? 'offline' : {json: {ok: true}};
     await open(product.page);
     const links = await page.locator('.detail-navigation a').evaluateAll(as => as.map(a => a.getAttribute('href')));
     assert.deepEqual(links, [products.at(i - 1).page, 'index.html#services', products[(i + 1) % products.length].page]);
@@ -164,20 +161,19 @@ async function check(browser, mobile) {
     await field('phone').fill('80000000000');
     await field('consent').check();
     await send();
-    assert.equal(posted.at(-1).page, '/' + product.page);
-    assert.deepEqual(crmLeads.at(-1), posted.at(-1));
+    assert.equal(crmLeads.at(-1).page, '/' + product.page);
     assert.match(await note.innerText(), /Заявка отправлена/);
   }
-  assert.equal(crmLeads.length, 2 + products.length);
+  assert.equal(crmLeads.length, prior + 1 + products.length);
   assert.ok(checks.every(body => body === null));
-  assert.equal(checks.length, posted.length);
+  assert.deepEqual(unexpected, []);
   catalogAvailable = false;
   await open('index.html');
   assert.equal(await page.locator('.service-row').count(), products.length);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
   assert.deepEqual(errors, []);
   await context.close();
-  console.log(`${viewport.width}×${viewport.height}: каталог, навигация, формы, Google и CRM — OK`);
+  console.log(`${viewport.width}×${viewport.height}: каталог, навигация, формы, заявки только в CRM — OK`);
 }
 
 (async () => {

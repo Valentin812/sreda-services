@@ -1,4 +1,4 @@
-// Общая форма всех страниц. LEAD_ENDPOINT задан в HTML.
+// Общая форма всех страниц. Единственный получатель заявок — CRM.
 (() => {
   const modal = document.getElementById('lead-modal');
   const form = document.getElementById('lead-form');
@@ -20,7 +20,7 @@
     if (!submit.disabled) {
       showNote('');
       form.querySelectorAll('[aria-invalid]').forEach(el => el.removeAttribute('aria-invalid'));
-      // Передаём привычный путь страницы продукта, без новых полей в таблице.
+      // CRM определяет услугу по пути страницы, в том числе при отправке из каталога.
       const section = trigger.closest('.product-section') ||
         (trigger.matches('.lead-fab') && document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('.product-section'));
       const link = section && section.querySelector('.cv-link-row a[href]');
@@ -70,70 +70,46 @@
     return form.reportValidity();
   }
 
-  async function confirmed(response) {
-    if (!response.ok) return false;
-    const body = (await response.text()).trim();
-    if (body === 'OK') return true;
-    // HTTP 200 сам по себе не подтверждает приём заявки (например, страница входа Google).
-    const result = JSON.parse(body);
-    return (result?.ok ?? result?.success) === true;
-  }
-
-  async function sendToCrm(body) {
-    if (location.origin !== 'https://sredadop.ru') return false;
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
-    const options = {signal: controller.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'};
-    try {
-      // Контакты передаём только при включённом в CRM приёме, без ключей и списка сотрудников на сайте.
-      const state = await fetch(crmEndpoint, {...options, cache: 'no-store'});
-      if (!state.ok || (await state.json()).active !== true) return false;
-      return await confirmed(await fetch(crmEndpoint, {...options, method: 'POST',
-        headers: {'Content-Type': 'text/plain;charset=utf-8'}, body, keepalive: true}));
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled || fields.hp.value || !valid()) return;
-    if (!LEAD_ENDPOINT) {
-      showNote('Приём заявок временно недоступен.', true);
+    if (location.origin !== 'https://sredadop.ru') {
+      showNote('Для отправки заявки откройте сайт https://sredadop.ru/. Данные не отправлены.', true);
       return;
     }
-    const data = {};
-    for (const name of ['name', 'phone', 'email', 'company', 'position', 'staff']) {
-      data[name] = fields[name].value.trim();
-    }
-    data.page = page;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    const options = {signal: controller.signal, credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'};
     const controls = form.querySelectorAll('input, button');
     close.focus({preventScroll: true});
     controls.forEach(el => el.disabled = true);
     showNote('Отправляем…');
+    let error = 'Приём заявок временно недоступен. Данные не отправлены.';
     try {
-      const body = JSON.stringify(data);
-      // Оба канала независимы. Если заявку уже приняли, не просим клиента отправлять её повторно.
-      const [sheet, crm] = await Promise.allSettled([
-        fetch(LEAD_ENDPOINT, {
-          method: 'POST',
-          headers: {'Content-Type': 'text/plain;charset=utf-8'},
-          body,
-          signal: controller.signal
-        }).then(confirmed),
-        sendToCrm(body)
-      ]);
-      if (sheet.value === true || crm.value === true) {
+      // Проверка приёма не содержит контактов. Только явное active:true разрешает POST.
+      const state = await fetch(crmEndpoint, {...options, cache: 'no-store'});
+      const active = state.ok ? (await state.json())?.active : undefined;
+      if (active !== true) {
+        showNote(active === false ? 'Приём заявок временно приостановлен. Данные не отправлены.' : error, true);
+        return;
+      }
+      const data = {};
+      for (const name of ['name', 'phone', 'email', 'company', 'position', 'staff']) {
+        data[name] = fields[name].value.trim();
+      }
+      data.page = page;
+      error = 'Не удалось подтвердить получение заявки. Введённые данные остались в форме.';
+      const response = await fetch(crmEndpoint, {...options, method: 'POST',
+        headers: {'Content-Type': 'text/plain;charset=utf-8'}, body: JSON.stringify(data), keepalive: true});
+      if (response.ok && (await response.json())?.ok === true) {
         form.reset();
         showNote('Спасибо! Заявка отправлена, специалист свяжется с вами.');
       } else {
-        showNote('Не удалось подтвердить получение заявки. Введённые данные остались в форме.', true);
+        showNote(error, true);
       }
     } catch {
-      // Запрос мог дойти до обработчика. Не повторяем его автоматически.
-      showNote('Не удалось подтвердить получение заявки. Введённые данные остались в форме.', true);
+      // POST мог дойти до CRM. Не повторяем его автоматически.
+      showNote(error, true);
     } finally {
       clearTimeout(timeout);
       controls.forEach(el => el.disabled = false);

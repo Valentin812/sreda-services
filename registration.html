@@ -296,8 +296,7 @@ button,input,textarea,select{font-family:Roboto,Helvetica,Arial,sans-serif}
 <input name="hp" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;opacity:0;height:0;width:0;padding:0;border:0"><label class="lead-consent"><input type="checkbox" name="consent" required><span>Нажимая кнопку «Отправить», я даю согласие на обработку персональных данных</span></label>
 <button class="button button-blue" type="submit">Отправить</button>
 <p class="lead-note" id="lead-note" role="status"></p></form></div></dialog>
-<script>var LEAD_ENDPOINT='https://script.google.com/macros/s/AKfycbzSfE1mlDxdAx4oU8gloIZLnd5qQeFznhriCGg_BYwly6KVBr5G9UYtihaPQJPGdMrG/exec';</script>
-<script src="lead.js"></script>
+<script src="lead.js?v=crm"></script>
 <script>(function(){if(!window.fetch)return;fetch('products.json').then(function(r){return r.ok?r.json():Promise.reject()}).then(function(d){
 var p=d.products.filter(function(x){return x.id==='registration'})[0];if(!p||!p.price)return;
 document.getElementById('price-title').textContent=p.price.note;document.getElementById('price-label').textContent=p.price.label;
